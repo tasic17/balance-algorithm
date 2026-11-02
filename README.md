@@ -29,6 +29,18 @@ Start the Clojure REPL and run:
 (balance-algorithm.core/-main)
 ```
 
+## Testing
+
+Run the automated tests with:
+
+```bash
+lein test
+```
+
+The suite uses `clojure.test` to verify risk calculation, category boundaries,
+function-specific test suggestions, risk recommendations, and the complete
+example output.
+
 ## Future Improvements
 
 - Analyze actual code changes using Git
