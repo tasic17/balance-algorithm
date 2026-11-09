@@ -54,13 +54,40 @@
 (deftest main-output-test
   (testing "The example produces a consistent risk report"
     (is (= (str "\n=== GAMECHANGE RADAR ===\n"
-                "Changed function: move_enemy\n"
-                "Risk score: 70.0\n"
-                "Risk level: High\n"
+                "Changed function: enemy.gd::move_enemy\n"
+                "Parsed GDScript files: 1\n"
+                "Unresolved calls or scopes: 0\n"
+                "Affected function count: 1\n"
+                "Dependency score: 14.28571428571429\n"
+                "Risk score: 43.714285714285715\n"
+                "Risk level: Medium\n"
+                "\nPotentially affected functions:\n"
+                "- enemy.gd::update_game\n"
                 "\nSuggested tests:\n"
                 "- Check enemy speed\n"
                 "- Check collisions with walls\n"
                 "- Check movement around obstacles\n"
                 "\nRecommendation:\n"
-                "Thorough testing is required!\n")
+                "Additional testing is recommended.\n")
            (with-out-str (core/-main))))))
+
+(deftest qualified-function-test
+  (is (= (core/suggest-tests "move_enemy")
+         (core/suggest-tests "enemy.gd::move_enemy"))))
+
+(deftest score-input-test
+  (doseq [value ["0" "50.5" "100"]]
+    (is (number? (core/parse-score value))))
+  (doseq [value ["-1" "101" "text" "NaN" "Infinity"]]
+    (is (thrown? clojure.lang.ExceptionInfo (core/parse-score value)))))
+
+(deftest main-arguments-test
+  (is (thrown? clojure.lang.ExceptionInfo (core/-main "examples/godot")))
+  (is (thrown? clojure.lang.ExceptionInfo
+               (core/-main "examples/godot" "missing" "70" "50")))
+  (let [output (with-out-str
+                 (core/-main "examples/godot"
+                             "enemy.gd::update_game" "0" "0"))]
+    (is (.contains output "Affected function count: 0"))
+    (is (.contains output "Risk score: 0.0"))
+    (is (.contains output "Potentially affected functions:\nNone"))))
