@@ -66,7 +66,7 @@
                  (slurp stream :encoding "UTF-8"))
         exit (.waitFor process)]
     (when-not (zero? exit)
-      (throw (ex-info (str "GDScript analysis failed. Install requirements.txt in .venv.\n"
+      (throw (ex-info (str "GDScript analysis failed.\n"
                            (str/trim output))
                       {:path path :exit exit})))
     (let [result (edn/read-string output)]

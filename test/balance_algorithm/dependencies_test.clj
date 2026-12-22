@@ -56,25 +56,13 @@
     (is (= ["enemy.gd::move_enemy" "enemy.gd::update_game"]
            (dependencies/affected-functions graph "enemy.gd::check_collision")))))
 
-(deftest godot-command-test
-  (let [output (with-out-str
-                 (core/-main "examples/godot"
-                             "enemy.gd::check_collision" "70" "50"))]
-    (is (.contains output "Parsed GDScript files: 1"))
-    (is (.contains output "Unresolved calls or scopes: 0"))
-    (is (.contains output "Affected function count: 2"))
-    (is (.contains output "Risk level: Medium"))
-    (is (.contains output "- enemy.gd::move_enemy\n- enemy.gd::update_game"))))
-
 (deftest missing-project-test
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"directory does not exist"
                         (dependencies/analyze-project "examples/nonexistent-godot-project"))))
 
 (deftest unresolved-call-report-test
   (let [{:keys [graph unresolved]} (dependencies/analyze-project "test/fixtures/godot")
-        output (with-out-str
-                 (core/-main "test/fixtures/godot"
-                             "external.gd::check_collision" "70" "50"))]
+        output (with-out-str (core/-main "--diff" "test/fixtures/godot"))]
     (is (= {"external.gd::run" #{"external.gd::check_collision"}
             "external.gd::check_collision" #{}}
            graph))
@@ -83,9 +71,3 @@
            unresolved))
     (is (.contains output "Unresolved calls or scopes: 1"))
     (is (.contains output "external.gd::run line 2 -> player.hit"))))
-
-(deftest invalid-godot-arguments-test
-  (is (thrown? clojure.lang.ExceptionInfo
-               (core/-main "examples/godot" "enemy.gd::move_enemy" "70")))
-  (is (thrown? clojure.lang.ExceptionInfo
-               (core/-main "examples/godot" "enemy.gd::move_enemy" "70" "50" "extra"))))

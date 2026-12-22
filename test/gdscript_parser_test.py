@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -133,6 +134,58 @@ func read_health():
                 analyze_project(directory)
             with self.assertRaisesRegex(ValueError, "does not exist"):
                 analyze_project(Path(directory) / "missing")
+
+    def test_git_detects_staged_addition_and_unstaged_deletion_in_existing_bodies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "game folder"
+            project.mkdir()
+            script = project / "enemy [boss].gd"
+
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+            original = (
+                "func update_game():\n"
+                "    move_enemy()\n"
+                "\n"
+                "# Between functions\n"
+                "func move_enemy(speed):\n"
+                "    check_collision()\n"
+                "\n"
+                "func check_collision():\n"
+                "    var collision = true\n"
+                "    return true\n"
+                "\n"
+                "func inline(old_arg): pass\n"
+            )
+            script.write_text(original, encoding="utf-8")
+            git("init", "-q")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "Initial scripts")
+            self.assertEqual(analyze_project(project, from_diff=True)["change-stats"], {})
+
+            staged = original.replace("    move_enemy()\n", "    move_enemy(10)\n    pass\n")
+            script.write_text(staged, encoding="utf-8")
+            git("add", ".")
+            current = (staged.replace("    var collision = true\n", "")
+                       .replace("# Between functions", "# New heading")
+                       .replace("move_enemy(speed):", "move_enemy(enemy_speed):")
+                       .replace("inline(old_arg):", "inline(new_arg):")
+                       + "\nfunc new_function():\n    pass\n")
+            script.write_text(current, encoding="utf-8")
+            (project / "untracked.gd").write_text("func untracked(): pass\n", encoding="utf-8")
+
+            result = analyze_project(project, from_diff=True)
+            self.assertEqual(result["change-stats"], {
+                "enemy [boss].gd::check_collision": {
+                    "added": 0, "deleted": 1, "old-lines": 2, "new-lines": 1
+                },
+                "enemy [boss].gd::update_game": {
+                    "added": 2, "deleted": 1, "old-lines": 1, "new-lines": 2
+                },
+            })
 
 
 if __name__ == "__main__":

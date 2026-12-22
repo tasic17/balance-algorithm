@@ -1,15 +1,15 @@
 (ns balance-algorithm.core-test
   (:require [clojure.test :refer [deftest is testing]]
-            [balance-algorithm.core :as core]))
+            [balance-algorithm.core :as core]
+            [balance-algorithm.dependencies :as dependencies]))
 
 (deftest calculate-risk-test
-  (testing "Risk uses the defined weights"
-    (doseq [[inputs expected] [[[80 70 50] 70.0]
-                             [[0 0 0] 0.0]
-                             [[100 100 100] 100.0]
-                             [[100 0 0] 40.0]
-                             [[0 100 0] 40.0]
-                             [[0 0 100] 20.0]]]
+  (testing "Dependency and change size scores contribute equally"
+    (doseq [[inputs expected] [[[80 50] 65.0]
+                               [[0 0] 0.0]
+                               [[100 100] 100.0]
+                               [[100 0] 50.0]
+                               [[0 100] 50.0]]]
       (is (== expected (apply core/calculate-risk inputs))
           (str "Inputs: " inputs)))))
 
@@ -25,20 +25,16 @@
           (str "Risk: " risk)))))
 
 (deftest suggest-tests-test
-  (testing "Known functions receive the appropriate test suggestions"
-    (is (= ["Check enemy speed"
-            "Check collisions with walls"
-            "Check movement around obstacles"]
-           (core/suggest-tests "move_enemy")))
-    (is (= ["Check enemy attacks"
-            "Check player health reduction"]
-           (core/suggest-tests "attack_player")))
-    (is (= ["Check enemy spawning"
-            "Check wave completion"]
-           (core/suggest-tests "spawn_wave"))))
-  (testing "Unknown functions receive a manual testing suggestion"
-    (is (= ["Manually test the changed function"]
-           (core/suggest-tests "unknown_function")))))
+  (testing "An isolated function still has a check"
+    (is (= ["Verify the behavior of shop.gd::calculate_discount."]
+           (core/suggest-tests "shop.gd::calculate_discount"))))
+  (testing "Callers follow the changed function in BFS order without duplicates"
+    (is (= ["Verify the behavior of shop.gd::calculate_discount."
+            "Verify behavior through shop.gd::update_total."
+            "Verify behavior through shop.gd::checkout."]
+           (core/suggest-tests "shop.gd::calculate_discount"
+                               ["shop.gd::update_total" "shop.gd::checkout"
+                                "shop.gd::update_total" "shop.gd::calculate_discount"])))))
 
 (deftest risk-recommendation-test
   (testing "Recommendations match the risk category boundaries"
@@ -52,42 +48,27 @@
           (str "Risk: " risk)))))
 
 (deftest main-output-test
-  (testing "The example produces a consistent risk report"
-    (is (= (str "\n=== GAMECHANGE RADAR ===\n"
-                "Changed function: enemy.gd::move_enemy\n"
-                "Parsed GDScript files: 1\n"
-                "Unresolved calls or scopes: 0\n"
-                "Affected function count: 1\n"
-                "Dependency score: 14.28571428571429\n"
-                "Risk score: 43.714285714285715\n"
-                "Risk level: Medium\n"
-                "\nPotentially affected functions:\n"
-                "- enemy.gd::update_game\n"
-                "\nSuggested tests:\n"
-                "- Check enemy speed\n"
-                "- Check collisions with walls\n"
-                "- Check movement around obstacles\n"
-                "\nRecommendation:\n"
-                "Additional testing is recommended.\n")
-           (with-out-str (core/-main))))))
-
-(deftest qualified-function-test
-  (is (= (core/suggest-tests "move_enemy")
-         (core/suggest-tests "enemy.gd::move_enemy"))))
-
-(deftest score-input-test
-  (doseq [value ["0" "50.5" "100"]]
-    (is (number? (core/parse-score value))))
-  (doseq [value ["-1" "101" "text" "NaN" "Infinity"]]
-    (is (thrown? clojure.lang.ExceptionInfo (core/parse-score value)))))
+  (testing "Reports are ordered by risk, with each function's own change size"
+    (with-redefs [dependencies/analyze-project
+                  (constantly {:graph {"enemy.gd::alpha" #{"enemy.gd::zeta"}
+                                       "enemy.gd::zeta" #{}}
+                               :files 1
+                               :change-stats {"enemy.gd::alpha"
+                                              {:added 1 :deleted 1 :old-lines 4 :new-lines 4}
+                                              "enemy.gd::zeta"
+                                              {:added 1 :deleted 1 :old-lines 1 :new-lines 1}}})]
+      (let [output (with-out-str (core/-main "--diff" "examples/godot"))]
+        (is (= ["enemy.gd::zeta" "enemy.gd::alpha"]
+               (map second (re-seq #"Changed function: (\S+)" output))))
+        (is (re-find #"Risk score: 100[.,]00" output))
+        (is (re-find #"Risk score: 12[.,]50" output))
+        (is (.contains output (str "Suggested checks:\n"
+                                  "- Verify the behavior of enemy.gd::zeta.\n"
+                                  "- Verify behavior through enemy.gd::alpha.")))))))
 
 (deftest main-arguments-test
-  (is (thrown? clojure.lang.ExceptionInfo (core/-main "examples/godot")))
-  (is (thrown? clojure.lang.ExceptionInfo
-               (core/-main "examples/godot" "missing" "70" "50")))
-  (let [output (with-out-str
-                 (core/-main "examples/godot"
-                             "enemy.gd::update_game" "0" "0"))]
-    (is (.contains output "Affected function count: 0"))
-    (is (.contains output "Risk score: 0.0"))
-    (is (.contains output "Potentially affected functions:\nNone"))))
+  (doseq [args [[] ["examples/godot"] ["--diff"]
+                ["--diff" "examples/godot" "70"]
+                ["examples/godot" "enemy.gd::move_enemy" "70" "50"]]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Usage: lein run --diff"
+                          (apply core/-main args)))))
